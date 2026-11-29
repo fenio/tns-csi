@@ -213,6 +213,7 @@ func SetupSuite(protocol string) error {
 	if suite.truenas != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		snap := suite.truenas.SnapshotResources(ctx, config.TrueNASPool)
+		suite.truenas.LogVersion(ctx)
 		suite.truenas.LogPoolSpace(ctx, "before suite", config.TrueNASPool)
 		cancel()
 		suite.beforeSnapshot = snap

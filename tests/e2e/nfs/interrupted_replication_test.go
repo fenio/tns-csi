@@ -166,27 +166,38 @@ var _ = Describe("Interrupted replication", func() {
 		Expect(err).NotTo(HaveOccurred(), "replication.run_onetime failed")
 		GinkgoWriter.Printf("replication job %d -> %s\n", jobID, target)
 
-		By("Waiting until data is flowing, then aborting the job")
-		Eventually(func() (string, error) {
+		// Abort only once the receive has created the target: a fixed delay raced zettarepl's
+		// start-up and aborted before any data arrived, leaving nothing to inspect.
+		By("Waiting until the receive has created the target, then aborting the job")
+		start := time.Now()
+		for {
 			status, statusErr := client.GetJobStatus(ctx, jobID)
-			if statusErr != nil {
-				return "", statusErr
+			Expect(statusErr).NotTo(HaveOccurred())
+			exists, existsErr := f.TrueNAS.DatasetExists(ctx, target)
+			Expect(existsErr).NotTo(HaveOccurred())
+			GinkgoWriter.Printf("+%ds job %d %s, target exists=%v, progress %v\n",
+				int(time.Since(start).Seconds()), jobID, status.State, exists, status.Progress)
+			Expect(status.State).To(Or(Equal("WAITING"), Equal("RUNNING")),
+				"replication ended before it could be aborted mid-transfer (error %q, target exists=%v)", status.Error, exists)
+			if exists {
+				break
 			}
-			return status.State, nil
-		}, time.Minute, time.Second).Should(Equal("RUNNING"))
-		time.Sleep(10 * time.Second) // let a GiB or so arrive, well short of 6 GiB
-		status, err := client.GetJobStatus(ctx, jobID)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(status.State).To(Equal("RUNNING"),
-			"replication was no longer running when it should have been mid-transfer (state %s, error %q)", status.State, status.Error)
+			Expect(time.Since(start)).To(BeNumerically("<", 2*time.Minute),
+				"replication has run for 2m without creating %s", target)
+			time.Sleep(time.Second)
+		}
+		time.Sleep(3 * time.Second) // let some data land in the partial receive, well short of 6 GiB
 		Expect(abortJob(ctx, client, jobID)).To(Succeed())
+		var final *tnsapi.ReplicationJobState
 		Eventually(func() (string, error) {
 			s, statusErr := client.GetJobStatus(ctx, jobID)
 			if statusErr != nil {
 				return "", statusErr
 			}
+			final = s
 			return s.State, nil
 		}, 2*time.Minute, time.Second).Should(Or(Equal("ABORTED"), Equal("FAILED")))
+		GinkgoWriter.Printf("job %d ended %s, error %q, progress %v\n", jobID, final.State, final.Error, final.Progress)
 
 		By("Checking the target carries receive_resume_token")
 		ds, err := client.Dataset(ctx, target)

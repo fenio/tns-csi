@@ -795,6 +795,16 @@ func (v *TrueNASVerifier) GetZFSProperty(ctx context.Context, datasetPath, prope
 	return "", nil
 }
 
+// LogVersion logs the TrueNAS version, so a behavior change can be matched to an upgrade.
+func (v *TrueNASVerifier) LogVersion(ctx context.Context) {
+	var version string
+	if err := v.client.Call(ctx, "system.version", []any{}, &version); err != nil {
+		klog.Warningf("TrueNAS version: %v", err)
+		return
+	}
+	klog.Infof("TrueNAS version: %s", version)
+}
+
 // LogPoolSpace logs the pool's size and free space, to tell a full pool apart from other
 // failures when a test that writes a lot of data fails.
 func (v *TrueNASVerifier) LogPoolSpace(ctx context.Context, label, poolPath string) {

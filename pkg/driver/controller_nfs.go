@@ -45,6 +45,7 @@ type nfsVolumeParams struct {
 	pvcNamespace      string
 	storageClass      string
 	requestedCapacity int64
+	limitBytes        int64 // capacity_range.limit_bytes; 0 means no limit
 	markAdoptable     bool
 }
 
@@ -243,6 +244,7 @@ func validateNFSParams(req *csi.CreateVolumeRequest) (*nfsVolumeParams, error) {
 		server:            server,
 		parentDataset:     parentDataset,
 		requestedCapacity: requestedCapacity,
+		limitBytes:        req.GetCapacityRange().GetLimitBytes(),
 		volumeName:        volumeName,
 		datasetName:       datasetName,
 		deleteStrategy:    deleteStrategy,
@@ -268,6 +270,16 @@ func parseCapacityFromComment(comment string) int64 {
 		return 0
 	}
 	return parsedCapacity
+}
+
+// existingFilesystemCapacity returns an existing NFS or SMB volume's size: its refquota,
+// which expansion keeps current, or the share comment's creation-time size when no
+// refquota is set.
+func existingFilesystemCapacity(dataset *tnsapi.Dataset, shareComment string) int64 {
+	if c := getFilesystemCapacity(dataset); c > 0 {
+		return c
+	}
+	return parseCapacityFromComment(shareComment)
 }
 
 // buildNFSVolumeResponse builds the CreateVolumeResponse for an NFS volume.
@@ -338,10 +350,10 @@ func (s *ControllerService) handleExistingNFSVolume(ctx context.Context, params 
 	}
 	klog.V(4).Infof("NFS volume already exists (share ID: %d), checking capacity compatibility", existingShare.ID)
 
-	existingCapacity := parseCapacityFromComment(existingShare.Comment)
+	existingCapacity := existingFilesystemCapacity(existingDataset, existingShare.Comment)
 
 	// CSI spec: return AlreadyExists if volume exists with incompatible capacity
-	if existingCapacity > 0 && existingCapacity != params.requestedCapacity {
+	if existingCapacity > 0 && !capacityFits(existingCapacity, params.requestedCapacity, params.limitBytes) {
 		klog.Warningf("Volume %s exists with different capacity (existing: %d, requested: %d)",
 			params.volumeName, existingCapacity, params.requestedCapacity)
 		timer.ObserveError()
@@ -1023,6 +1035,7 @@ func (s *ControllerService) expandNFSVolume(ctx context.Context, meta *VolumeMet
 	klog.Infof("Expanded NFS volume: %s to %d bytes", meta.Name, requiredBytes)
 
 	// Update volume capacity metric
+	s.recordCapacity(ctx, meta.DatasetID, requiredBytes)
 	metrics.SetVolumeCapacity(meta.Name, metrics.ProtocolNFS, requiredBytes)
 
 	timer.ObserveSuccess()

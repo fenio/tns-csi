@@ -1678,15 +1678,17 @@ func (s *ControllerService) expandAdoptedVolume(ctx context.Context, dataset *tn
 		return fmt.Errorf("failed to expand dataset %s: %w", dataset.ID, err)
 	}
 
-	// Update capacity property
-	capacityProps := map[string]string{
-		tnsapi.PropertyCapacityBytes: strconv.FormatInt(newCapacityBytes, 10),
-	}
-	if propErr := s.apiClient.SetDatasetProperties(ctx, dataset.ID, capacityProps); propErr != nil {
-		klog.Warningf("Failed to update capacity property on %s: %v", dataset.ID, propErr)
-	}
-
+	s.recordCapacity(ctx, dataset.ID, newCapacityBytes)
 	return nil
+}
+
+// recordCapacity stores a volume's new size in tns-csi:capacity_bytes, which the capacity
+// metric is rebuilt from after a restart. Best effort: the resize itself already succeeded.
+func (s *ControllerService) recordCapacity(ctx context.Context, datasetID string, capacityBytes int64) {
+	props := map[string]string{tnsapi.PropertyCapacityBytes: strconv.FormatInt(capacityBytes, 10)}
+	if err := s.apiClient.SetDatasetProperties(ctx, datasetID, props); err != nil {
+		klog.Warningf("Failed to update capacity property on %s: %v", datasetID, err)
+	}
 }
 
 // ControllerGetCapabilities returns controller capabilities.

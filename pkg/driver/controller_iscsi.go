@@ -35,6 +35,7 @@ type iscsiVolumeParams struct {
 	initiatorID       int
 	portalID          int
 	requestedCapacity int64
+	limitBytes        int64 // capacity_range.limit_bytes; 0 means no limit
 	markAdoptable     bool
 }
 
@@ -130,6 +131,7 @@ func validateISCSIParams(req *csi.CreateVolumeRequest) (*iscsiVolumeParams, erro
 
 	return &iscsiVolumeParams{
 		requestedCapacity: requestedCapacity,
+		limitBytes:        req.GetCapacityRange().GetLimitBytes(),
 		pool:              pool,
 		server:            server,
 		parentDataset:     parentDataset,
@@ -345,8 +347,7 @@ func (s *ControllerService) handleExistingISCSIVolume(ctx context.Context, param
 	if existingCapacity > 0 {
 		klog.V(4).Infof("Existing ZVOL capacity: %d bytes, requested: %d bytes", existingCapacity, params.requestedCapacity)
 
-		// Check if capacity matches (CSI idempotency requirement)
-		if existingCapacity != params.requestedCapacity {
+		if !capacityFits(existingCapacity, params.requestedCapacity, params.limitBytes) {
 			timer.ObserveError()
 			return nil, false, status.Errorf(codes.AlreadyExists,
 				"Volume '%s' already exists with different capacity: existing=%d bytes, requested=%d bytes",
@@ -1000,6 +1001,7 @@ func (s *ControllerService) expandISCSIVolume(ctx context.Context, meta *VolumeM
 	klog.Infof("Expanded iSCSI volume: %s to %d bytes", meta.Name, requiredBytes)
 
 	// Update volume capacity metric
+	s.recordCapacity(ctx, meta.DatasetID, requiredBytes)
 	metrics.SetVolumeCapacity(meta.Name, metrics.ProtocolISCSI, requiredBytes)
 
 	timer.ObserveSuccess()

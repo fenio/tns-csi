@@ -3,6 +3,7 @@ package nfs_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -37,6 +38,84 @@ var _ = Describe("NFS Delete Strategy Retain", func() {
 		if f != nil {
 			f.Teardown()
 		}
+	})
+
+	// A retained volume that was expanded binds again when its PVC is re-created at the
+	// expanded size. The driver used to compare the request with the share comment, which
+	// keeps the size from creation, and left the PVC Pending with AlreadyExists (#363).
+	It("re-binds an expanded retained volume when its PVC is re-created", func() {
+		By("Creating a StorageClass with a fixed nameTemplate and deleteStrategy=retain")
+		scName := "tns-csi-nfs-retain-named"
+		err = f.K8s.CreateStorageClassWithParams(ctx, scName, "tns.csi.io", map[string]string{
+			"protocol":       "nfs",
+			"server":         f.Config.TrueNASHost,
+			"pool":           f.Config.TrueNASPool,
+			"deleteStrategy": "retain",
+			"nameTemplate":   "{{ .PVCNamespace }}-{{ .PVCName }}",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		f.Cleanup.Add(func() error { return f.K8s.DeleteStorageClass(context.Background(), scName) })
+
+		pvcOpts := framework.PVCOptions{
+			Name: "retain-expand", StorageClassName: scName, Size: "1Gi",
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+		}
+		By("Creating a 1Gi PVC and writing data")
+		_, err = f.CreatePVC(ctx, pvcOpts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.K8s.WaitForPVCBound(ctx, pvcOpts.Name, pvcTimeout)).To(Succeed())
+		var pvName, datasetPath, newPV, out string
+		pvName, err = f.K8s.GetPVName(ctx, pvcOpts.Name)
+		Expect(err).NotTo(HaveOccurred())
+		datasetPath, err = f.K8s.GetVolumeHandle(ctx, pvName)
+		Expect(err).NotTo(HaveOccurred())
+		// Registered before the second PVC, so it runs after that PVC's cleanup.
+		f.Cleanup.Add(func() error {
+			cctx := context.Background()
+			if shareErr := f.TrueNAS.DeleteNFSShare(cctx, "/mnt/"+datasetPath); shareErr != nil {
+				GinkgoWriter.Printf("deleting the retained share: %v\n", shareErr)
+			}
+			return f.TrueNAS.DeleteDataset(cctx, datasetPath)
+		})
+		var pod *corev1.Pod
+		pod, err = f.CreatePod(ctx, framework.PodOptions{Name: "retain-expand-pod", PVCName: pvcOpts.Name, MountPath: "/data"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.K8s.WaitForPodReady(ctx, pod.Name, podTimeout)).To(Succeed())
+		_, err = f.K8s.ExecInPod(ctx, pod.Name, []string{"sh", "-c", "echo kept > /data/marker && sync"})
+		Expect(err).NotTo(HaveOccurred())
+
+		By("Expanding the PVC to 2Gi")
+		Expect(f.K8s.ExpandPVC(ctx, pvcOpts.Name, "2Gi")).To(Succeed())
+		Expect(f.K8s.WaitForPVCCapacity(ctx, pvcOpts.Name, "2Gi", 5*time.Minute)).To(Succeed())
+
+		By("Deleting the pod, the PVC and the PV; the dataset and share stay")
+		Expect(f.K8s.DeletePod(ctx, pod.Name)).To(Succeed())
+		Expect(f.K8s.WaitForPodDeleted(ctx, pod.Name, deleteTimeout)).To(Succeed())
+		Expect(f.K8s.DeletePVC(ctx, pvcOpts.Name)).To(Succeed())
+		Expect(f.K8s.WaitForPVCDeleted(ctx, pvcOpts.Name, deleteTimeout)).To(Succeed())
+		Expect(f.K8s.WaitForPVDeleted(ctx, pvName, deleteTimeout)).To(Succeed())
+		var exists bool
+		exists, err = f.TrueNAS.DatasetExists(ctx, datasetPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exists).To(BeTrue(), "the retained dataset %s should still exist", datasetPath)
+
+		By("Re-creating the PVC at its expanded size")
+		pvcOpts.Size = "2Gi"
+		_, err = f.CreatePVC(ctx, pvcOpts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.K8s.WaitForPVCBound(ctx, pvcOpts.Name, pvcTimeout)).To(Succeed(),
+			"the re-created PVC should bind to the expanded retained volume")
+		newPV, err = f.K8s.GetPVName(ctx, pvcOpts.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.K8s.GetVolumeHandle(ctx, newPV)).To(Equal(datasetPath))
+
+		By("Reading the data written before the expansion")
+		pod, err = f.CreatePod(ctx, framework.PodOptions{Name: "retain-expand-pod2", PVCName: pvcOpts.Name, MountPath: "/data"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.K8s.WaitForPodReady(ctx, pod.Name, podTimeout)).To(Succeed())
+		out, err = f.K8s.ExecInPod(ctx, pod.Name, []string{"cat", "/data/marker"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.TrimSpace(out)).To(Equal("kept"))
 	})
 
 	It("should retain TrueNAS resources when deleteStrategy=retain is set", func() {

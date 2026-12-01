@@ -32,6 +32,7 @@ type smbVolumeParams struct {
 	pvcNamespace      string
 	storageClass      string
 	requestedCapacity int64
+	limitBytes        int64 // capacity_range.limit_bytes; 0 means no limit
 	markAdoptable     bool
 }
 
@@ -83,6 +84,7 @@ func validateSMBParams(req *csi.CreateVolumeRequest) (*smbVolumeParams, error) {
 		server:            server,
 		parentDataset:     parentDataset,
 		requestedCapacity: requestedCapacity,
+		limitBytes:        req.GetCapacityRange().GetLimitBytes(),
 		volumeName:        volumeName,
 		datasetName:       datasetName,
 		deleteStrategy:    deleteStrategy,
@@ -155,10 +157,10 @@ func (s *ControllerService) handleExistingSMBVolume(ctx context.Context, params 
 	}
 	klog.V(4).Infof("SMB volume already exists (share ID: %d), checking capacity compatibility", existingShare.ID)
 
-	existingCapacity := parseCapacityFromComment(existingShare.Comment)
+	existingCapacity := existingFilesystemCapacity(existingDataset, existingShare.Comment)
 
 	// CSI spec: return AlreadyExists if volume exists with incompatible capacity
-	if existingCapacity > 0 && existingCapacity != params.requestedCapacity {
+	if existingCapacity > 0 && !capacityFits(existingCapacity, params.requestedCapacity, params.limitBytes) {
 		klog.Warningf("Volume %s exists with different capacity (existing: %d, requested: %d)",
 			params.volumeName, existingCapacity, params.requestedCapacity)
 		timer.ObserveError()
@@ -765,6 +767,7 @@ func (s *ControllerService) expandSMBVolume(ctx context.Context, meta *VolumeMet
 	}
 
 	klog.Infof("Expanded SMB volume: %s to %d bytes", meta.Name, requiredBytes)
+	s.recordCapacity(ctx, meta.DatasetID, requiredBytes)
 	metrics.SetVolumeCapacity(meta.Name, metrics.ProtocolSMB, requiredBytes)
 
 	timer.ObserveSuccess()

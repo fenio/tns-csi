@@ -46,6 +46,7 @@ type nvmeofVolumeParams struct {
 	pvcName           string
 	pvcNamespace      string
 	requestedCapacity int64
+	limitBytes        int64 // capacity_range.limit_bytes; 0 means no limit
 	portID            int
 	markAdoptable     bool
 }
@@ -198,6 +199,7 @@ func validateNVMeOFParams(req *csi.CreateVolumeRequest) (*nvmeofVolumeParams, er
 		server:            server,
 		parentDataset:     parentDataset,
 		requestedCapacity: requestedCapacity,
+		limitBytes:        req.GetCapacityRange().GetLimitBytes(),
 		volumeName:        volumeName,
 		zvolName:          zvolName,
 		subsystemNQN:      subsystemNQN,
@@ -306,8 +308,7 @@ func (s *ControllerService) handleExistingNVMeOFVolume(ctx context.Context, para
 	if existingCapacity > 0 {
 		klog.V(4).Infof("Existing ZVOL capacity: %d bytes, requested: %d bytes", existingCapacity, params.requestedCapacity)
 
-		// Check if capacity matches (CSI idempotency requirement)
-		if existingCapacity != params.requestedCapacity {
+		if !capacityFits(existingCapacity, params.requestedCapacity, params.limitBytes) {
 			timer.ObserveError()
 			return nil, false, status.Errorf(codes.AlreadyExists,
 				"Volume '%s' already exists with different capacity: existing=%d bytes, requested=%d bytes",
@@ -411,27 +412,43 @@ func (s *ControllerService) ensureNVMeOFProperties(ctx context.Context, zvolID s
 // getZvolCapacity extracts the capacity from a ZVOL dataset's volsize property.
 // Returns the capacity in bytes, or 0 if not found/parseable.
 func getZvolCapacity(dataset *tnsapi.Dataset) int64 {
-	if dataset == nil || dataset.Volsize == nil {
-		klog.V(5).Infof("Dataset has no volsize property")
+	if dataset == nil {
 		return 0
 	}
+	return parsedBytes(dataset.Volsize)
+}
 
-	// TrueNAS returns volsize as a map with "parsed" field containing the integer value
-	if parsed, ok := dataset.Volsize["parsed"]; ok {
-		switch v := parsed.(type) {
-		case float64:
-			return int64(v)
-		case int64:
-			return v
-		case int:
-			return int64(v)
-		default:
-			klog.Warningf("Unexpected volsize parsed value type: %T", parsed)
-		}
+// getFilesystemCapacity returns an NFS or SMB dataset's size, its refquota, or 0 when
+// unset (TrueNAS reports "none" as a null parsed value).
+func getFilesystemCapacity(dataset *tnsapi.Dataset) int64 {
+	if dataset == nil {
+		return 0
 	}
+	return parsedBytes(dataset.Refquota)
+}
 
-	klog.V(5).Infof("Could not extract parsed capacity from volsize: %+v", dataset.Volsize)
-	return 0
+// parsedBytes reads the integer "parsed" field of a TrueNAS size property, or 0.
+func parsedBytes(prop map[string]interface{}) int64 {
+	switch v := prop["parsed"].(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case nil:
+		return 0
+	default:
+		klog.Warningf("Unexpected parsed size type %T in %+v", v, prop)
+		return 0
+	}
+}
+
+// capacityFits reports whether an existing volume satisfies a CreateVolume capacity range.
+// The CSI spec asks for AlreadyExists only when it does not: a volume that has grown since
+// (expanded, then re-created under the same name) is still the volume the caller asked for.
+func capacityFits(existing, required, limit int64) bool {
+	return existing >= required && (limit == 0 || existing <= limit)
 }
 
 func (s *ControllerService) createNVMeOFVolume(ctx context.Context, req *csi.CreateVolumeRequest) (*csi.CreateVolumeResponse, error) {
@@ -1563,6 +1580,7 @@ func (s *ControllerService) expandNVMeOFVolume(ctx context.Context, meta *Volume
 	klog.Infof("Expanded NVMe-oF volume: %s to %d bytes", meta.Name, requiredBytes)
 
 	// Update volume capacity metric
+	s.recordCapacity(ctx, meta.DatasetID, requiredBytes)
 	metrics.SetVolumeCapacity(meta.Name, metrics.ProtocolNVMeOF, requiredBytes)
 
 	timer.ObserveSuccess()

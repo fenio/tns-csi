@@ -362,7 +362,7 @@ jobs:
 
       # ── Phase 6: Ginkgo E2E tests ───────────────────────────────
       - name: Install Ginkgo
-        run: go install github.com/onsi/ginkgo/v2/ginkgo@latest
+        run: go install github.com/onsi/ginkgo/v2/ginkgo
 
       - name: Run NFS E2E tests
         env:

@@ -248,7 +248,7 @@ jobs:
           scp $SCP_OPTS /tmp/tns-csi-pr-image.tar ci@localhost:/tmp/csi-image.tar
           ssh $SSH_OPTS ci@localhost "sudo k3s ctr images import /tmp/csi-image.tar"
       - name: Install Ginkgo
-        run: go install github.com/onsi/ginkgo/v2/ginkgo@latest
+        run: go install github.com/onsi/ginkgo/v2/ginkgo
       - name: Enable NFS allow_nonroot for SLIRP networking
         env:
           TRUENAS_HOST: ${{ secrets.TRUENAS_HOST_TAILSCALE || secrets.TRUENAS_HOST }}
@@ -355,7 +355,7 @@ jobs:
           scp $SCP_OPTS /tmp/tns-csi-pr-image.tar ci@localhost:/tmp/csi-image.tar
           ssh $SSH_OPTS ci@localhost "sudo k3s ctr images import /tmp/csi-image.tar"
       - name: Install Ginkgo
-        run: go install github.com/onsi/ginkgo/v2/ginkgo@latest
+        run: go install github.com/onsi/ginkgo/v2/ginkgo
       - name: Run NVMe-oF E2E Tests
         env:
           TRUENAS_HOST: ${{ secrets.TRUENAS_HOST_TAILSCALE || secrets.TRUENAS_HOST }}
@@ -437,7 +437,7 @@ jobs:
           scp $SCP_OPTS /tmp/tns-csi-pr-image.tar ci@localhost:/tmp/csi-image.tar
           ssh $SSH_OPTS ci@localhost "sudo k3s ctr images import /tmp/csi-image.tar"
       - name: Install Ginkgo
-        run: go install github.com/onsi/ginkgo/v2/ginkgo@latest
+        run: go install github.com/onsi/ginkgo/v2/ginkgo
       - name: Run iSCSI E2E Tests
         env:
           TRUENAS_HOST: ${{ secrets.TRUENAS_HOST_TAILSCALE || secrets.TRUENAS_HOST }}
@@ -561,7 +561,7 @@ jobs:
           ssh $SSH_OPTS ci@localhost "sudo k3s ctr images import /tmp/csi-image.tar"
       - name: Install Ginkgo and smbclient
         run: |
-          go install github.com/onsi/ginkgo/v2/ginkgo@latest
+          go install github.com/onsi/ginkgo/v2/ginkgo
           sudo apt-get install -y smbclient 2>/dev/null || true
       - name: Run SMB E2E Tests
         env:
@@ -649,7 +649,7 @@ jobs:
           scp $SCP_OPTS /tmp/tns-csi-pr-image.tar ci@localhost:/tmp/csi-image.tar
           ssh $SSH_OPTS ci@localhost "sudo k3s ctr images import /tmp/csi-image.tar"
       - name: Install Ginkgo
-        run: go install github.com/onsi/ginkgo/v2/ginkgo@latest
+        run: go install github.com/onsi/ginkgo/v2/ginkgo
       - name: Enable NFS allow_nonroot for SLIRP networking
         env:
           TRUENAS_HOST: ${{ secrets.TRUENAS_HOST_TAILSCALE || secrets.TRUENAS_HOST }}

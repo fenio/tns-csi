@@ -3,7 +3,7 @@ module github.com/fenio/tns-csi
 go 1.27.0
 
 require (
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/container-storage-interface/spec v1.14.0
 	github.com/fatih/color v1.19.0
 	github.com/jedib0t/go-pretty/v6 v6.9.6

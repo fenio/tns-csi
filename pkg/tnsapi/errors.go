@@ -81,9 +81,19 @@ func IsDependentClones(err error) bool {
 
 // IsNotAClone reports whether err means a promote had nothing to do because the dataset
 // is not a clone (already promoted, or never cloned). The middleware rejects it with
-// "Only cloned datasets can be promoted"; zfs itself says "not a cloned filesystem".
+// "Only cloned datasets can be promoted"; zfs itself says "not a cloned filesystem"; TrueNAS
+// 27's libzfs path says "is not a clone and cannot be promoted".
 func IsNotAClone(err error) bool {
-	return classify(err, nil, []string{"only cloned datasets can be promoted", "not a cloned filesystem"})
+	return classify(err, nil, []string{
+		"only cloned datasets can be promoted", "not a cloned filesystem", "is not a clone and cannot be promoted",
+	})
+}
+
+// IsInvalidProperty reports whether err means TrueNAS rejected a property name. TrueNAS 27's
+// libzfs-based pool.snapshot.clone takes native ZFS properties only and rejects tns-csi:*
+// user properties with "not a valid ZFS property" (EINVAL is too broad to match on).
+func IsInvalidProperty(err error) bool {
+	return classify(err, nil, []string{"not a valid zfs property"})
 }
 
 // IsCapacity reports whether err means the pool or a quota is out of space.

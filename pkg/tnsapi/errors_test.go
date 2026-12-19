@@ -78,6 +78,8 @@ func TestIsNotAClone(t *testing.T) {
 		{err: apiErr("EINVAL", "dataset is busy")},
 		{err: dataErr("EINVAL", "Only cloned datasets can be promoted."), want: true},
 		{err: fmt.Errorf("failed to promote dataset tank/x: %w", errors.New("cannot promote 'tank/x': not a cloned filesystem")), want: true},
+		// TrueNAS 27 (#389)
+		{err: fmt.Errorf("failed to promote dataset tank/x: %w", errors.New("zfs.resource.promote: 'tank/x' is not a clone and cannot be promoted")), want: true},
 	} {
 		if got := IsNotAClone(tt.err); got != tt.want {
 			t.Errorf("IsNotAClone(%v) = %v, want %v", tt.err, got, tt.want)

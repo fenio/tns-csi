@@ -2487,19 +2487,41 @@ type CloneSnapshotParams struct {
 	Dataset           string            `json:"dataset_dst"`
 }
 
+// cloneSnapshot makes the pool.snapshot.clone call, which returns a boolean, not the Dataset.
+func (c *Client) cloneSnapshot(ctx context.Context, params CloneSnapshotParams) error {
+	var result bool
+	if err := c.Call(ctx, "pool.snapshot.clone", []interface{}{params}, &result); err != nil {
+		return fmt.Errorf("failed to clone snapshot: %w", err)
+	}
+	if !result {
+		return ErrCloneFailed
+	}
+	return nil
+}
+
 // CloneSnapshot clones a ZFS snapshot to a new dataset.
 func (c *Client) CloneSnapshot(ctx context.Context, params CloneSnapshotParams) (*Dataset, error) {
 	klog.V(4).Infof("Cloning snapshot %s to dataset %s", params.Snapshot, params.Dataset)
 
-	// TrueNAS zfs.snapshot.clone returns a boolean indicating success, not the Dataset object
-	var result bool
-	err := c.Call(ctx, "pool.snapshot.clone", []interface{}{params}, &result)
-	if err != nil {
-		return nil, fmt.Errorf("failed to clone snapshot: %w", err)
+	err := c.cloneSnapshot(ctx, params)
+	if err != nil && len(params.DatasetProperties) > 0 && IsInvalidProperty(err) {
+		// TrueNAS 27 clones through libzfs, which takes native ZFS properties only (#389).
+		// Clone bare, then set the user properties; a clone that can't be labeled is
+		// removed, so it never stays behind without tns-csi:managed_by.
+		klog.Infof("pool.snapshot.clone rejected user properties; cloning %s without them and setting them afterwards", params.Dataset)
+		props := params.DatasetProperties
+		params.DatasetProperties = nil
+		if err = c.cloneSnapshot(ctx, params); err == nil {
+			if err = c.SetDatasetProperties(ctx, params.Dataset, props); err != nil {
+				if delErr := c.DeleteDataset(ctx, params.Dataset); delErr != nil && !IsNotFound(delErr) {
+					klog.Errorf("Failed to remove clone %s after its properties could not be set: %v", params.Dataset, delErr)
+				}
+				return nil, fmt.Errorf("failed to set ownership properties on clone %s: %w", params.Dataset, err)
+			}
+		}
 	}
-
-	if !result {
-		return nil, ErrCloneFailed
+	if err != nil {
+		return nil, err
 	}
 
 	klog.V(4).Infof("Clone operation successful, querying for cloned dataset: %s", params.Dataset)
@@ -2538,7 +2560,9 @@ func (c *Client) PromoteDataset(ctx context.Context, datasetID string) error {
 	var result json.RawMessage
 	err := c.Call(ctx, "pool.dataset.promote", []interface{}{datasetID}, &result)
 	if err != nil {
-		klog.Errorf("PromoteDataset: API call failed for %s: %v", datasetID, err)
+		if !IsNotAClone(err) { // callers treat "not a clone" as nothing to do
+			klog.Errorf("PromoteDataset: API call failed for %s: %v", datasetID, err)
+		}
 		return fmt.Errorf("failed to promote dataset %s: %w", datasetID, err)
 	}
 

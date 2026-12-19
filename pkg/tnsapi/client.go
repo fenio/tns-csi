@@ -2560,7 +2560,9 @@ func (c *Client) PromoteDataset(ctx context.Context, datasetID string) error {
 	var result json.RawMessage
 	err := c.Call(ctx, "pool.dataset.promote", []interface{}{datasetID}, &result)
 	if err != nil {
-		klog.Errorf("PromoteDataset: API call failed for %s: %v", datasetID, err)
+		if !IsNotAClone(err) { // callers treat "not a clone" as nothing to do
+			klog.Errorf("PromoteDataset: API call failed for %s: %v", datasetID, err)
+		}
 		return fmt.Errorf("failed to promote dataset %s: %w", datasetID, err)
 	}
 

@@ -86,6 +86,13 @@ func IsNotAClone(err error) bool {
 	return classify(err, nil, []string{"only cloned datasets can be promoted", "not a cloned filesystem"})
 }
 
+// IsInvalidProperty reports whether err means TrueNAS rejected a property name. TrueNAS 27's
+// libzfs-based pool.snapshot.clone takes native ZFS properties only and rejects tns-csi:*
+// user properties with "not a valid ZFS property" (EINVAL is too broad to match on).
+func IsInvalidProperty(err error) bool {
+	return classify(err, nil, []string{"not a valid zfs property"})
+}
+
 // IsCapacity reports whether err means the pool or a quota is out of space.
 func IsCapacity(err error) bool {
 	return classify(err, []string{"ENOSPC", "EDQUOT"}, []string{

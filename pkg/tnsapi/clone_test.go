@@ -24,6 +24,8 @@ func TestCloneSnapshotUserPropertyFallback(t *testing.T) {
 		name        string
 		wantCalls   []string
 		rejectProps bool
+		cloneFalse  bool // clone call returns false instead of true
+		deleteFails bool
 		wantErr     bool
 	}{
 		{name: "properties accepted", wantCalls: []string{"clone+props", "query"}},
@@ -32,6 +34,11 @@ func TestCloneSnapshotUserPropertyFallback(t *testing.T) {
 			name: "properties rejected and update fails", rejectProps: true, updateErr: updateFailed, wantErr: true,
 			wantCalls: []string{"clone+props", "clone", "update", "delete", "query"},
 		},
+		{
+			name: "update and cleanup both fail", rejectProps: true, updateErr: updateFailed, deleteFails: true, wantErr: true,
+			wantCalls: []string{"clone+props", "clone", "update", "delete"},
+		},
+		{name: "clone returns false", cloneFalse: true, wantErr: true, wantCalls: []string{"clone+props"}},
 	}
 
 	for _, tt := range tests {
@@ -63,6 +70,8 @@ func TestCloneSnapshotUserPropertyFallback(t *testing.T) {
 							record("clone+props")
 							if tt.rejectProps {
 								resp.Result, resp.Error = nil, invalidProp
+							} else if tt.cloneFalse {
+								resp.Result = json.RawMessage(`false`)
 							}
 						} else {
 							record("clone")
@@ -79,6 +88,9 @@ func TestCloneSnapshotUserPropertyFallback(t *testing.T) {
 						}
 					case "pool.dataset.delete":
 						record("delete")
+						if tt.deleteFails {
+							resp.Result, resp.Error = nil, updateFailed
+						}
 					case "pool.dataset.query":
 						record("query")
 						// After a delete, report the dataset gone so DeleteDataset's verification passes.
@@ -119,5 +131,45 @@ func TestCloneSnapshotUserPropertyFallback(t *testing.T) {
 				t.Errorf("calls = %v, want %v", calls, tt.wantCalls)
 			}
 		})
+	}
+}
+
+// TrueNAS 27 words "not a clone" differently (#389); PromoteDataset must still return it so
+// callers can treat it as nothing to promote.
+func TestPromoteDatasetNotACloneTrueNAS27(t *testing.T) {
+	server := newMockWSServer()
+	defer server.Close()
+	server.handler = func(conn *websocket.Conn) {
+		ctx := context.Background()
+		for {
+			_, message, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var req Request
+			if json.Unmarshal(message, &req) != nil {
+				continue
+			}
+			resp := Response{ID: req.ID, Result: json.RawMessage(`true`)}
+			if req.Method == "pool.dataset.promote" {
+				resp.Result, resp.Error = nil, &Error{Code: -32001, Message: "Method call error", Data: &ErrorData{
+					ErrorName: "EINVAL", Reason: "zfs.resource.promote: 'tank/x' is not a clone and cannot be promoted",
+				}}
+			}
+			respBytes, err := json.Marshal(resp)
+			if err != nil || conn.Write(ctx, websocket.MessageText, respBytes) != nil {
+				return
+			}
+		}
+	}
+	client, err := NewClient(server.URL(), "test-api-key", false)
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	defer cleanupClient(client)
+
+	err = client.PromoteDataset(context.Background(), "tank/x")
+	if !IsNotAClone(err) {
+		t.Fatalf("PromoteDataset() error = %v, want a not-a-clone error", err)
 	}
 }

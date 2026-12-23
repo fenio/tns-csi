@@ -38,7 +38,7 @@ jobs:
         run: go test ./cmd/kubectl-tns-csi/... ./pkg/tnsapi/...
 
       - name: Run linter
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: latest
           args: --config .golangci.yml ./cmd/kubectl-tns-csi/...

@@ -75,6 +75,10 @@ spec:
             {{- with .Values.node.nvmeCtrlLossTimeout }}
             - "--nvme-ctrl-loss-tmo={{ . }}"
             {{- end }}
+            {{- with (.Values.node.sidecarSecurityContext | default dict).runAsGroup }}
+            - "--sidecar-gid={{ int64 . }}"
+            - "--registration-dir=/registration"
+            {{- end }}
             {{- if include "tns-csi-driver.fencing.enabled" . }}
             - "--iscsi-fencing"
             {{- with .Values.clusterID }}
@@ -140,6 +144,10 @@ spec:
             - name: iscsi-dir
               mountPath: /etc/iscsi
             {{- end }}
+            {{- if (.Values.node.sidecarSecurityContext | default dict).runAsGroup }}
+            - name: registration-dir
+              mountPath: /registration
+            {{- end }}
           resources:
             {{- toYaml .Values.node.resources | nindent 12 }}
 
@@ -159,6 +167,10 @@ spec:
               value: /csi/csi.sock
             - name: DRIVER_REG_SOCK_PATH
               value: {{ .Values.node.kubeletPath }}/plugins/{{ .Values.csiDriverName }}/csi.sock
+          {{- with .Values.node.sidecarSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: plugin-dir
               mountPath: /csi
@@ -180,6 +192,10 @@ spec:
           env:
             - name: ADDRESS
               value: /csi/csi.sock
+          {{- with .Values.node.sidecarSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: plugin-dir
               mountPath: /csi
@@ -193,8 +209,15 @@ spec:
             type: DirectoryOrCreate
         - name: registration-dir
           hostPath:
+            {{- if (.Values.node.sidecarSecurityContext | default dict).runAsGroup }}
+            # The driver's own directory, writable by the sidecars. Kubelet watches
+            # subdirectories of plugins_registry too.
+            path: {{ .Values.node.kubeletPath }}/plugins_registry/{{ .Values.csiDriverName }}
+            type: DirectoryOrCreate
+            {{- else }}
             path: {{ .Values.node.kubeletPath }}/plugins_registry
             type: Directory
+            {{- end }}
         - name: pods-mount-dir
           hostPath:
             path: {{ .Values.node.kubeletPath }}/pods

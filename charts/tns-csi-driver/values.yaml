@@ -234,6 +234,21 @@ node:
     periodSeconds: 10
     failureThreshold: 5
 
+  # Security context for the csi-node-driver-registrar and liveness-probe
+  # sidecars. The node plugin itself stays privileged. The plugin gives its CSI
+  # socket and the driver's directory under plugins_registry to runAsGroup.
+  # null runs both sidecars as root.
+  sidecarSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+    seccompProfile:
+      type: RuntimeDefault
+
   # Resource requests and limits for node plugin
   resources:
     requests:

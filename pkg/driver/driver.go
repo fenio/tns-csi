@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -28,6 +29,7 @@ type Config struct {
 	APIURL                    string
 	APIKey                    string
 	APIUsername               string // Owner of APIKey; when set the client logs in with auth.login_ex
+	RegistrationDir           string // Directory node-driver-registrar creates its socket in; handed to SidecarGID
 	MetricsAddr               string // Address to expose Prometheus metrics (e.g., ":8080")
 	DashboardAddr             string // Address for in-cluster dashboard (e.g., ":9090", empty = disabled)
 	DashboardPool             string // ZFS pool for unmanaged volume discovery in dashboard
@@ -40,6 +42,7 @@ type Config struct {
 	MaxResponseSizeMB         int    // Max TrueNAS API response size in MiB (<= 0 = tnsapi.DefaultReadLimit)
 	ISCSIReplacementTimeout   int    // iSCSI node.session.timeo.replacement_timeout in seconds (0 = host default)
 	NVMeCtrlLossTimeout       int    // NVMe-oF --ctrl-loss-tmo in seconds (0 = default 60, -1 = forever)
+	SidecarGID                int    // Group that may use the CSI socket and RegistrationDir (0 = root only)
 }
 
 // Driver is the TNS CSI driver.
@@ -168,8 +171,7 @@ func (d *Driver) Run() error {
 	}
 
 	klog.Infof("Listening on %s://%s", u.Scheme, addr)
-	//nolint:noctx // net.Listen is acceptable here - CSI driver lifecycle is managed by gRPC server
-	listener, err := net.Listen(u.Scheme, addr)
+	listener, err := d.listen(u.Scheme, addr)
 	if err != nil {
 		return err
 	}
@@ -187,6 +189,44 @@ func (d *Driver) Run() error {
 
 	klog.Info("TNS CSI Driver is ready")
 	return d.srv.Serve(listener)
+}
+
+// listen opens the CSI endpoint. With a SidecarGID it also gives the socket and the
+// registration directory to that group, because both are created as root and connecting
+// to a Unix socket needs write permission on it.
+func (d *Driver) listen(network, addr string) (net.Listener, error) {
+	gid := d.config.SidecarGID
+
+	// The registrar creates its own socket once it can connect to this one, so its
+	// directory has to be ready first.
+	if gid != 0 && d.config.RegistrationDir != "" {
+		if err := shareWithGroup(d.config.RegistrationDir, gid, 0o770); err != nil {
+			return nil, err
+		}
+	}
+
+	//nolint:noctx // net.Listen is acceptable here - CSI driver lifecycle is managed by gRPC server
+	listener, err := net.Listen(network, addr)
+	if err != nil {
+		return nil, err
+	}
+	if gid != 0 && network == "unix" {
+		if err := shareWithGroup(addr, gid, 0o660); err != nil {
+			return nil, errors.Join(err, listener.Close())
+		}
+	}
+	return listener, nil
+}
+
+// shareWithGroup gives path to group gid with the given mode and keeps its owner.
+func shareWithGroup(path string, gid int, mode os.FileMode) error {
+	if err := os.Chown(path, -1, gid); err != nil {
+		return fmt.Errorf("giving %s to group %d: %w", path, gid, err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		return fmt.Errorf("setting the mode of %s: %w", path, err)
+	}
+	return nil
 }
 
 // shutdownDrainTimeout bounds how long Stop waits for in-flight CSI RPCs. It stays under

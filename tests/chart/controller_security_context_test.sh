@@ -113,8 +113,8 @@ else
     pass "values without the controller contexts render without one"
 fi
 
-# The node plugin is unaffected.
-node=$(render "${CHART}" node.yaml 2>&1)
+# The node plugin is unaffected; node_sidecar_security_context_test.sh covers its sidecars.
+node=$(render "${CHART}" node.yaml --set node.sidecarSecurityContext=null 2>&1)
 if grep -q '^            privileged: true$' <<<"${node}" && ! grep -q -E 'runAsNonRoot|readOnlyRootFilesystem' <<<"${node}"; then
     pass "node plugin keeps its privileged context"
 else

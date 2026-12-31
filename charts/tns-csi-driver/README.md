@@ -412,6 +412,7 @@ Detached snapshots use `zfs send/receive` to create independent dataset copies t
 | `node.resources.requests.cpu` | CPU request | `10m` |
 | `node.resources.requests.memory` | Memory request | `20Mi` |
 | `node.healthPort` | Host port of the node plugin's `/healthz` endpoint (change it for a second release on the same nodes) | `9808` |
+| `node.sidecarSecurityContext` | securityContext for the `csi-node-driver-registrar` and `liveness-probe` sidecars. The node plugin gives its CSI socket to `runAsGroup`. `null` runs both as root | `runAsNonRoot: true`, `runAsUser`/`runAsGroup: 65532`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: [ALL]`, `seccompProfile.type: RuntimeDefault` |
 | `node.livenessProbe` | Liveness probe timing for the node plugin container | `initialDelaySeconds: 10`, `timeoutSeconds: 3`, `periodSeconds: 10`, `failureThreshold: 5` |
 
 ### Sidecar Settings

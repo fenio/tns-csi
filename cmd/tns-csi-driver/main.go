@@ -42,6 +42,8 @@ var (
 	iscsiFencing              = flag.Bool("iscsi-fencing", false, "Restrict each iSCSI target to the nodes it is published to (requires attachRequired: true)")
 	iscsiReplacementTimeout   = flag.Int("iscsi-replacement-timeout", 0, "Seconds an iSCSI session queues I/O while reconnecting before failing it (0 keeps the host's iscsiadm default)")
 	nvmeCtrlLossTimeout       = flag.Int("nvme-ctrl-loss-tmo", 60, "Seconds an NVMe-oF controller keeps reconnecting before failing I/O (-1 retries forever)")
+	sidecarGID                = flag.Int("sidecar-gid", 0, "Group the CSI sidecars run as: it may connect to the CSI socket and write to --registration-dir (0 = root only)")
+	registrationDir           = flag.String("registration-dir", "", "Directory node-driver-registrar creates its socket in, handed to --sidecar-gid (empty = leave it alone)")
 	maxResponseSizeMB         = flag.Int("max-response-size-mb", 10, "Maximum size in MiB of a single TrueNAS API response (WebSocket message); larger responses fail the call")
 )
 
@@ -123,6 +125,10 @@ func main() {
 		klog.Fatalf("Invalid session timeouts: --iscsi-replacement-timeout must be >= 0 and --nvme-ctrl-loss-tmo >= -1")
 	}
 
+	if *sidecarGID < 0 {
+		klog.Fatalf("Invalid --sidecar-gid %d: must be >= 0", *sidecarGID)
+	}
+
 	drv, err := driver.NewDriver(driver.Config{
 		DriverName:                *driverName,
 		Version:                   version,
@@ -142,6 +148,8 @@ func main() {
 		ISCSIFencing:              *iscsiFencing,
 		ISCSIReplacementTimeout:   *iscsiReplacementTimeout,
 		NVMeCtrlLossTimeout:       *nvmeCtrlLossTimeout,
+		SidecarGID:                *sidecarGID,
+		RegistrationDir:           *registrationDir,
 	})
 	if err != nil {
 		klog.Fatalf("Failed to create driver: %v", err)
